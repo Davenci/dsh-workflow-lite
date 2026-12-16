@@ -41,6 +41,8 @@ import type {
   GraphCreateResponse,
   GraphDeleteRequest,
   GraphDeleteResponse,
+  GraphDuplicateRequest,
+  GraphDuplicateResponse,
   GraphListRequest,
   GraphListResponse,
   GraphLoadRequest,
@@ -196,6 +198,7 @@ export const WORKFLOW_LITE_ENDPOINTS = [
   'graph/load',
   'graph/save',
   'graph/create',
+  'graph/duplicate',
   'graph/rename',
   'graph/delete',
   'graph/tags',
@@ -317,6 +320,7 @@ export interface WorkflowLiteRpcMap {
   'graph/load': { args: GraphLoadRequest; result: GraphLoadResponse }
   'graph/save': { args: GraphSaveRequest; result: GraphSaveResponse }
   'graph/create': { args: GraphCreateRequest; result: GraphCreateResponse }
+  'graph/duplicate': { args: GraphDuplicateRequest; result: GraphDuplicateResponse }
   'graph/rename': { args: GraphRenameRequest; result: GraphRenameResponse }
   'graph/delete': { args: GraphDeleteRequest; result: GraphDeleteResponse }
   'graph/tags': { args: GraphTagsRequest; result: GraphTagsResponse }

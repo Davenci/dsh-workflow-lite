@@ -1,14 +1,16 @@
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { hashOf, readFileText } from '../../../src/host/store/atomic.ts'
 import {
+  assetsDir,
   dispatchDir,
   pathKind,
   templateFile,
   templatesDir,
+  versionsDir,
   workflowFile,
   workflowNamesOnDisk,
   workflowsDir,
@@ -26,6 +28,7 @@ import {
   type NodeData,
   type Point,
   type ToolError,
+  TRIGGER_TYPE,
   type Viewport,
   type WorkflowDocument,
   type WorkflowEdge,
@@ -354,6 +357,141 @@ describe('save', () => {
 })
 
 // ── rename / remove ───────────────────────────────────────────
+
+describe('duplicate', () => {
+  function triggerNode(id: string, position: Point = { x: 40, y: 0 }): WorkflowNode {
+    return {
+      id,
+      type: TRIGGER_TYPE,
+      position,
+      data: {
+        source: { kind: 'schedule', schedule: { kind: 'daily', time: '09:00' } },
+        enabled: true,
+      },
+    }
+  }
+
+  it('内容与卡片位置照搬，另起一个身份，默认叫「原名-copy」', async () => {
+    expectOk(await repo.create('base'))
+    expectOk(
+      await repo.save(
+        'base',
+        d([n('a', { prompt: '写', label: '写稿' }, { x: 12, y: 34 }), n('b')], [e('ab', 'a', 'b')]),
+        { baseHash: null },
+      ),
+    )
+    const source = await readGraph('base')
+
+    const copied = expectOk(await repo.duplicate('base'))
+    expect(copied.changed[0]).toMatchObject({
+      kind: 'workflow',
+      op: 'add',
+      id: 'base-copy',
+      detail: { requested: 'base-copy', renamed: false, copiedFrom: 'base' },
+    })
+
+    const copy = await readGraph('base-copy')
+    expect(copy?.nodes.map((node) => node.id).sort()).toEqual(['a', 'b'])
+    expect(copy?.edges.map((edge) => edge.id)).toEqual(['ab'])
+    expect(copy?.nodes.find((node) => node.id === 'a')?.position).toEqual({ x: 12, y: 34 })
+    expect(copy?.settings).toEqual(source?.settings)
+    // 身份各是各的：两个文件不能共用一个 id。
+    expect(copy?.workflowId).toBeTruthy()
+    expect(copy?.workflowId).not.toBe(source?.workflowId)
+    // 原图一点没动。
+    expect(await readGraph('base')).toEqual(source)
+  })
+
+  it('撞名自动加序号，实际名字在 changed 里', async () => {
+    expectOk(await repo.create('base'))
+    expectOk(await repo.duplicate('base'))
+    const again = expectOk(await repo.duplicate('base'))
+    expect(again.changed[0]?.id).toBe('base-copy-2')
+    expect(again.warnings.some((warning) => warning.level === 'hint')).toBe(true)
+  })
+
+  it('给了新名字就用它；名字不合法照旧挡住', async () => {
+    expectOk(await repo.create('base'))
+    const copied = expectOk(await repo.duplicate('base', '第二份'))
+    expect(copied.changed[0]?.id).toBe('第二份')
+    expect(expectError(await repo.duplicate('base', '../escape')).code).toBe('blocked')
+  })
+
+  it('版本与标签跟着过去', async () => {
+    expectOk(await repo.create('base'))
+    expectOk(await repo.save('base', d([n('a', { prompt: '写' })]), { baseHash: null }))
+    expectOk(await repo.saveVersion('base', '第一版'))
+    expectOk(await repo.setTags('base', ['写作', '周报']))
+
+    expectOk(await repo.duplicate('base'))
+
+    const versions = expectOk(await repo.listVersions('base-copy'))
+    expect(versions.map((version) => version.note)).toEqual(['第一版'])
+    // 复制出来的那份现在是「当前」。
+    expect(versions[0]?.current).toBe(true)
+    expect(await repo.tagsOf('base-copy')).toEqual(['写作', '周报'])
+    // 改新那份的标签不动原来那份。
+    expectOk(await repo.setTags('base-copy', ['新']))
+    expect(await repo.tagsOf('base')).toEqual(['写作', '周报'])
+  })
+
+  it('专属资料独立复制，派生计划不复制', async () => {
+    expectOk(await repo.create('base'))
+    const origin = assetsDir(root, 'base')
+    await mkdir(join(origin, 'scripts'), { recursive: true })
+    await writeFile(join(origin, 'scripts', 'run.txt'), 'original')
+    await seedDispatch('base')
+    expectOk(await repo.duplicate('base'))
+    const target = join(assetsDir(root, 'base-copy'), 'scripts', 'run.txt')
+    expect(await readFileText(target)).toBe('original')
+    await writeFile(target, 'changed')
+    expect(await readFileText(join(origin, 'scripts', 'run.txt'))).toBe('original')
+    expect(await pathKind(dispatchDir(root, 'base-copy'))).toBe('missing')
+  })
+
+  it('复制失败清理副本，不触碰孤立目录', async () => {
+    expectOk(await repo.create('base'))
+    expectOk(await repo.saveVersion('base', 'v1'))
+    const origin = assetsDir(root, 'base')
+    await mkdir(origin, { recursive: true })
+    await symlink(workflowFile(root, 'base'), join(origin, 'linked'))
+    expectError(await repo.duplicate('base'))
+    expect(await pathKind(workflowFile(root, 'base-copy'))).toBe('missing')
+    expect(await pathKind(versionsDir(root, 'base-copy'))).toBe('missing')
+    const target = assetsDir(root, 'orphan')
+    await mkdir(target, { recursive: true })
+    await writeFile(join(target, 'keep'), 'untouched')
+    await rm(join(origin, 'linked'))
+    expect(expectOk(await repo.duplicate('base', 'orphan')).changed[0]?.id).toBe('orphan-2')
+    expect(await readFileText(join(target, 'keep'))).toBe('untouched')
+  })
+
+  it('触发卡片在新的一份上全关着', async () => {
+    expectOk(await repo.create('base'))
+    expectOk(await repo.save('base', d([triggerNode('t1'), triggerNode('t2')]), { baseHash: null }))
+
+    expectOk(await repo.duplicate('base'))
+    const copy = await readGraph('base-copy')
+    expect(copy?.nodes).toHaveLength(2)
+    for (const node of copy?.nodes ?? []) expect(node.data).not.toHaveProperty('enabled')
+    // 原来那张照旧开着。
+    const source = await readGraph('base')
+    const stillOn = (source?.nodes ?? []).every(
+      (node) => node.type === TRIGGER_TYPE && node.data.enabled === true,
+    )
+    expect(stillOn).toBe(true)
+  })
+
+  it('源不存在 ⇒ not_found；有保存级问题 ⇒ blocked，不留下半份', async () => {
+    expect(expectError(await repo.duplicate('nope')).code).toBe('not_found')
+    // 同名 .json 与同名目录并存是保存级的（这样的图不可加载）。
+    expectOk(await repo.create('taken'))
+    await mkdir(join(workflowsDir(root), 'taken'), { recursive: true })
+    expect((await repo.load('taken')).loadable).toBe(false)
+    expect(expectError(await repo.duplicate('taken', 'fine')).code).toBe('blocked')
+    expect(await pathKind(workflowFile(root, 'fine'))).toBe('missing')
+  })
+})
 
 describe('rename / remove', () => {
   it('改名：连带删 .dispatch/<旧图名>', async () => {
@@ -811,10 +949,13 @@ describe('list', () => {
     // 外部原地改写成一样长的坏文件，又改回能用。
     const text = writeDocument(d([n('s1', { prompt: 'P' })]))
     await writeFile(workflowFile(root, 'b'), text.replace('{', '!'))
+    await new Promise((resolve) => setTimeout(resolve, 5))
     let listed = await counted.list()
     expect(listed.workflows.find((entry) => entry.name === 'a')?.nodeCount).toBe(2)
     expect(listed.workflows.find((entry) => entry.name === 'b')?.invalid).toBe(true)
+    await new Promise((resolve) => setTimeout(resolve, 5))
     await writeFile(workflowFile(root, 'b'), text)
+    await new Promise((resolve) => setTimeout(resolve, 5))
     listed = await counted.list()
     expect(listed.workflows.find((entry) => entry.name === 'b')?.invalid).toBeUndefined()
 

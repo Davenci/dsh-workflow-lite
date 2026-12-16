@@ -122,6 +122,17 @@ export async function dispatchGraph(
       return ok({ name: created, warnings: outcome.result.warnings })
     }
 
+    case 'graph/duplicate': {
+      const input = asRecord(payload)
+      const name = requireString(input, 'name')
+      const to = optionalString(input, 'to')
+      const outcome = await deps.repository.duplicate(name, to)
+      if (!outcome.ok) return failFrom(outcome.error)
+      // 撞名加序号时，实际生成的名字在 changed 里。
+      const created = outcome.result.changed[0]?.id ?? to ?? name
+      return ok({ name: created, warnings: outcome.result.warnings })
+    }
+
     case 'graph/rename': {
       const input = asRecord(payload)
       const name = requireString(input, 'name')

@@ -79,6 +79,23 @@ export interface GraphCreateResponse {
   warnings: WireWarning[]
 }
 
+/**
+ * `graph/duplicate` —— 复制一份工作流（工作流中心右栏标题栏的「复制」）。
+ *
+ * 内容、卡片位置、设置照搬；版本、资料目录和标签跟着过去；触发卡片在新副本上**全关着**
+ * （两个工作流同时被同一件事触发不是复制一份的本意）。名字撞上了自动加序号。
+ */
+export interface GraphDuplicateRequest {
+  name: string
+  /** 新名字；不给按「<原名>-copy」命名。 */
+  to?: string
+}
+export interface GraphDuplicateResponse {
+  /** 实际生成的名字（撞名加过序号）。 */
+  name: string
+  warnings: WireWarning[]
+}
+
 /** `graph/rename` */
 export interface GraphRenameRequest {
   name: string

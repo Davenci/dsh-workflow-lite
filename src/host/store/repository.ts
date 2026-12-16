@@ -78,6 +78,11 @@ export interface Repository {
   save(workflow: string, next: WorkflowDocument, options: SaveOptions): Promise<Outcome<SaveResult>>
   list(): Promise<ListResult>
   create(workflow: string): Promise<Outcome<WriteResult>>
+  /**
+   * 复制一个工作流：内容、卡片位置、设置照搬，版本、资料目录和标签跟着过去，触发卡片在新副本上全关着。
+   * `to` 不给就按「原名-copy」命名；名字撞上了自动加序号，实际叫什么在 `changed[0].id`。
+   */
+  duplicate(workflow: string, to?: string): Promise<Outcome<WriteResult>>
   rename(workflow: string, to: string): Promise<Outcome<WriteResult>>
   remove(workflow: string): Promise<Outcome<WriteResult>>
   /** 这个工作流的标签（没有是空数组）。 */
@@ -213,6 +218,7 @@ export function createRepository(options: RepositoryOptions): Repository {
     save: (workflow, next, saveOptions) => workflows.save(workflow, next, saveOptions),
     list: () => lister.list(),
     create: (workflow) => workflows.create(workflow),
+    duplicate: (workflow, to) => workflows.duplicate(workflow, to),
     rename: (workflow, to) => workflows.rename(workflow, to),
     remove: (workflow) => workflows.remove(workflow),
     tagsOf: async (workflow) => TagStore.tagsOf(await tags.read(), workflow),

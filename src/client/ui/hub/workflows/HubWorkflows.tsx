@@ -113,6 +113,8 @@ export function HubWorkflows(props: {
   const [dropped, setDropped] = useState<File | null>(null)
   /** 导入导出做完的那句结果。 */
   const [notice, setNotice] = useState<string | null>(null)
+  const [copying, setCopying] = useState(false)
+  const copyBusy = useRef(false)
 
   /** 重读目录；给了 `pick` 就同时选中它（改名后列表和选中一起换）。 */
   const load = useCallback(
@@ -185,6 +187,36 @@ export function HubWorkflows(props: {
   const setTagColor = (tag: string, color: TagColor): void => {
     setTagColors((colors) => withColor(colors, tag, color))
     void rpc.call('graph/tagColor', { tag, color }).catch(failed)
+  }
+  /**
+   * 复制一份：带着版本和标签另起一张，选中新的那份（右栏跟着换过去），顶上一句结果。
+   * 正开着画布的那张要不要重新加载？不用：复制出来的是另一张，画布上的没动。
+   */
+  const duplicate = async (from: string): Promise<void> => {
+    if (copyBusy.current) return
+    copyBusy.current = true
+    setCopying(true)
+    try {
+      if (from === current && !(await props.flush())) return
+      const result = await rpc.call('graph/duplicate', { name: from })
+      await load(result.name)
+      setQuery('')
+      setTagFilter([])
+      changeView({ ...savedView, show: 'all' })
+      setPickedGroup(undefined)
+      setNotice(
+        [
+          t('hub.wfCopied').replace('{name}', result.name),
+          ...result.warnings.map((warning) => warning.message),
+        ].join(' · '),
+      )
+      props.onChanged()
+    } catch (caught) {
+      props.onNotice(errorMessage(caught), 'error')
+    } finally {
+      copyBusy.current = false
+      setCopying(false)
+    }
   }
   const rename = async (from: string, to: string): Promise<boolean> => {
     const names = workflows?.map((entry) => entry.name) ?? []
@@ -518,6 +550,17 @@ export function HubWorkflows(props: {
                           }}
                         >
                           <Icon name="download" size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          className={cx(ui.btn, ui.icon, ui.small)}
+                          aria-label={t('hub.wfCopy')}
+                          data-tip={`${t('hub.wfCopy')} · ${t('hub.wfCopyTip')}`}
+                          data-testid="wl-hub-wf-copy"
+                          disabled={copying || selected.invalid === true}
+                          onClick={() => void duplicate(selected.name)}
+                        >
+                          <Icon name="copy" size={14} />
                         </button>
                         <DeleteButton
                           t={t}

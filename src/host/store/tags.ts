@@ -243,6 +243,19 @@ export class TagStore {
     })
   }
 
+  /** 工作流复制了一份：标签照原样的也记到新名字上。**调用方已持锁。** */
+  async copyWorkflow(from: string, to: string): Promise<Outcome<null>> {
+    return this.change(({ workflows: table }) => {
+      const key = keyIn(table, from)
+      const stale = keyIn(table, to)
+      if (stale !== undefined) table.delete(stale)
+      if (key === undefined) return null
+      const tags = table.get(key) ?? []
+      table.set(to, tags)
+      return null
+    })
+  }
+
   /** 工作流删了：标签一起去掉。**调用方已持锁。** */
   async dropWorkflow(workflow: string): Promise<Outcome<null>> {
     return this.change(({ workflows: table }) => {

@@ -5,6 +5,12 @@
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### Added
+
+- 支持在工作流中心复制工作流，保留内容、版本、标签和专属资料；副本的触发器默认关闭，运行记录从新开始。
+
 ## [0.11.1] - 2026-11-23
 
 这一版修复 0.11.0 中画布平移卡顿的问题，升级不需要做任何事。

@@ -2,11 +2,13 @@
  * dsh-workflow-lite — 仓储的工作流部分：读一张图（`load`）、整图保存（`save`）、建 / 改名 / 删。
  *
  * 读-改-写的骨架在 `repoCore`，这里只写图级的流程：`load` 记基线，`save` 走 `persist`，
- * `create` / `rename` / `remove` 各自在锁内完成（改名与删除连带版本、资料目录）。
+ * `create` / `duplicate` / `rename` / `remove` 各自在锁内完成（复制与改名连带版本、资料目录）。
  * @module @xiaoso/dsh-workflow-lite/host/store/repoWorkflows
  */
 
 import { randomUUID } from 'node:crypto'
+import { copyFile, mkdir, readdir } from 'node:fs/promises'
+import { join } from 'node:path'
 import {
   idKey,
   readDocument,
@@ -15,6 +17,7 @@ import {
   writeDocument,
 } from '../../shared/model.ts'
 import { normalizeName, sameName } from '../../shared/naming.ts'
+import { withSwitchesOff } from '../../shared/trigger.ts'
 import type {
   ChangedEntry,
   Point,
@@ -151,6 +154,18 @@ type WorkflowsCore = Pick<
   | 'dropBaselines'
 >
 
+/** Copy only ordinary files and directories; reject links and special files. */
+async function copyInto(source: string, target: string): Promise<void> {
+  await mkdir(target, { recursive: true })
+  for (const entry of await readdir(source, { withFileTypes: true })) {
+    const origin = join(source, entry.name)
+    const destination = join(target, entry.name)
+    if (entry.isDirectory()) await copyInto(origin, destination)
+    else if (entry.isFile()) await copyFile(origin, destination)
+    else throw new Error(`资料目录包含不支持复制的链接或特殊文件：${origin}`)
+  }
+}
+
 /** 工作流本身改好了、标签没跟上：不算失败，告诉一声。 */
 function tagWarning(message: string): ToolWarning {
   return { level: 'warning', code: 'tags_not_updated', message: `标签没能跟着改：${message}` }
@@ -158,7 +173,7 @@ function tagWarning(message: string): ToolWarning {
 
 export class WorkflowStore {
   private readonly core: WorkflowsCore
-  /** 工作流的标签：改名、删除时在锁内跟着挪走、去掉。 */
+  /** 工作流的标签：改名、删除时在锁内跟着挪走、去掉；复制时跟着复制。 */
   private readonly tags: TagStore
 
   constructor(core: WorkflowsCore, tags: TagStore) {
@@ -304,6 +319,98 @@ export class WorkflowStore {
     })
   }
 
+  /**
+   * 复制一份：内容、卡片位置、设置照搬，另起一个身份；版本、资料目录跟过去，
+   * 标签跟着复制。触发卡片在新副本上**全关着**——两个工作流同时被同一件事触发，不是复制一份的本意；
+   * 也只有关了开关，接续触发连同 HTTP 地址才不会被反复打开。
+   * 新名字撞上了自动加序号（和 `create` 一样），实际叫什么在 `changed[0].id`。
+   */
+  async duplicate(workflow: string, to?: string): Promise<Outcome<WriteResult>> {
+    return this.core.withLock(async () => {
+      const resolved = this.core.resolveName(workflow)
+      if (!resolved.ok) return resolved
+      const from = resolved.result
+      const requested = to === undefined ? `${from}-copy` : to.trim()
+      const targetResolved = this.core.resolveName(requested)
+      if (!targetResolved.ok) return targetResolved
+      const base = targetResolved.result
+      const ready = await this.core.ensureLayout()
+      if (!ready.ok) return ready
+
+      const source = await this.load(from)
+      if (!source.exists) return fail('not_found', `图 ${from} 不存在`, { workflow: from })
+      if (!source.loadable || source.document === null) {
+        return fail('blocked', `图 ${from} 有保存级问题，不能复制`, { workflow: from })
+      }
+
+      const warnings: ToolWarning[] = []
+      let name = ''
+      for (let suffix = 1; suffix <= 99; suffix += 1) {
+        const candidate = this.core.resolveName(suffix === 1 ? base : `${base}-${suffix}`)
+        if (!candidate.ok) return candidate
+        const value = candidate.result
+        if ((await workflowOccupant(this.core.dataDir, value)) !== null) continue
+        if ((await pathKind(versionsDir(this.core.dataDir, value))) !== 'missing') continue
+        if ((await pathKind(assetsDir(this.core.dataDir, value))) !== 'missing') continue
+        name = value
+        break
+      }
+      if (name === '')
+        return fail('invalid_args', '同名条目过多，无法为副本找到可用名字', { name: base })
+      if (name !== base)
+        warnings.push({
+          level: 'hint',
+          code: 'workflow_dir_collision',
+          message: `目标名已被占用，副本已改用 ${name}`,
+        })
+
+      const copy: WorkflowDocument = {
+        ...withSwitchesOff(source.document),
+        workflowId: randomUUID(),
+      }
+      const file = workflowFile(this.core.dataDir, name)
+      const text = writeDocument(copy)
+      const directories = [
+        [versionsDir(this.core.dataDir, from), versionsDir(this.core.dataDir, name)],
+        [assetsDir(this.core.dataDir, from), assetsDir(this.core.dataDir, name)],
+      ] as const
+      for (const [, destination] of directories) {
+        if ((await pathKind(destination)) !== 'missing') {
+          return fail('conflict', '副本的资料或版本目录已存在，请换一个名字', { path: destination })
+        }
+      }
+      const created: string[] = []
+      try {
+        for (const [origin, destination] of directories) {
+          if ((await pathKind(origin)) === 'dir') {
+            created.push(destination)
+            await copyInto(origin, destination)
+          }
+        }
+        // 先备好版本与资料，再原子发布图文件，列表不会短暂显示缺件的副本。
+        await writeFileAtomic(file, text)
+      } catch (error) {
+        for (const destination of created) await removeTree(destination).catch(() => undefined)
+        return mapWriteFailure(error, file)
+      }
+      const tags = await this.tags.copyWorkflow(from, name)
+      if (!tags.ok) warnings.push(tagWarning(tags.error.message))
+
+      this.core.rememberBaseline(name, await hashOf(text), copy)
+      return ok({
+        changed: [
+          {
+            kind: 'workflow',
+            op: 'add',
+            id: name,
+            detail: { requested: base, renamed: name !== base, copiedFrom: from },
+          },
+        ],
+        warnings,
+      })
+    })
+  }
+
   async rename(workflow: string, to: string): Promise<Outcome<WriteResult>> {
     return this.core.withLock(async () => {
       const fromResolved = this.core.resolveName(workflow)
@@ -325,7 +432,6 @@ export class WorkflowStore {
       if (from === target) {
         return fail('invalid_args', `目标图名与原图名相同：${from}`, { workflow: from, to: target })
       }
-
       const targetOccupant = await workflowOccupant(this.core.dataDir, target)
       if (targetOccupant !== null) {
         // 只改大小写时，不区分大小写的文件系统会把"自己那份文件"报成占位者。
