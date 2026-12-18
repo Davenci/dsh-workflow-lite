@@ -9,6 +9,7 @@
  * @module @xiaoso/dsh-workflow-lite/client/model/docShape
  */
 
+import { sameEdgeGeometry } from '../../shared/edgeGeometry.ts'
 import { edgeWhen } from '../../shared/graph.ts'
 import { resolveHandoff } from '../../shared/resources.ts'
 import type { WorkflowDocument, WorkflowEdge, WorkflowNode } from '../../shared/types.ts'
@@ -42,6 +43,7 @@ export function sameStructure(a: WorkflowDocument, b: WorkflowDocument): boolean
 function sameEdgeRoute(a: WorkflowEdge, b: WorkflowEdge): boolean {
   if (a === b) return true
   if (a.id !== b.id || a.source !== b.source || a.target !== b.target) return false
+  if (!sameEdgeGeometry(a.data?.geometry, b.data?.geometry)) return false
   if (edgeWhen(a) !== edgeWhen(b) || a.data?.update !== b.data?.update) return false
   const ha = resolveHandoff(a.data?.handoff)
   const hb = resolveHandoff(b.data?.handoff)

@@ -1,0 +1,56 @@
+.overlay {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: visible;
+  pointer-events: none;
+  z-index: 20;
+}
+.guide {
+  stroke: var(--wl-text-3);
+  stroke-width: 1;
+  stroke-dasharray: 4 4;
+  pointer-events: none;
+}
+.grip {
+  fill: var(--wl-panel);
+  stroke: var(--wl-accent);
+  stroke-width: 2;
+  pointer-events: all;
+  cursor: grab;
+  touch-action: none;
+}
+.grip:active {
+  cursor: grabbing;
+}
+.grip[data-grip="curve"] {
+  fill: var(--wl-accent);
+}
+.toolbar {
+  position: absolute;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 10px;
+  border: 1px solid var(--wl-line);
+  border-radius: calc(8px * var(--wl-round, 1));
+  background: var(--wl-panel);
+  color: var(--wl-text-3);
+  font-size: var(--wl-fs-micro);
+  pointer-events: all;
+  white-space: nowrap;
+  z-index: 21;
+}
+.toolbar button {
+  border: 0;
+  padding: 3px 6px;
+  border-radius: calc(4px * var(--wl-round, 1));
+  background: var(--wl-hover);
+  color: var(--wl-text);
+  cursor: pointer;
+  font: inherit;
+}
+:global([data-look="swiss"]) .toolbar {
+  border-left: 0;
+  border-right: 0;
+}

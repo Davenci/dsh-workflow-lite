@@ -6,7 +6,7 @@
  * 2. **同一个 `id` 一方删、一方改**。
  *
  * 两边改的是不同节点 / 边 ⇒ **自动合并、不报冲突**——"改 A 节点不会因为 B 节点被改而冲突"。
- * `viewport` 与 `position` 是纯视图态，**本地优先、永不冲突**（坐标与 viewport 都存盘，
+ * `viewport`、`position` 与边的 `geometry` 是纯视图态，**本地优先、永不冲突**（坐标与 viewport 都存盘，
  * 但它们不承载语义，没道理为"谁最后拖的"打断作者）。
  *
  * 冲突时输出文档以**本地为准**（"保留我的"）；调用方若要"用磁盘的"，直接重新加载就是了。
@@ -14,6 +14,7 @@
  * @module @xiaoso/dsh-workflow-lite/host/store/merge
  */
 
+import { sameEdgeGeometry } from '../../shared/edgeGeometry.ts'
 import {
   idKey,
   readSettings,
@@ -211,26 +212,27 @@ function mergeEdges(
         out.push(local)
         continue
       }
-      if (sameEdgeContent(origin, local)) continue
+      if (sameEdgeSemantic(origin, local)) continue
       conflicts.add(local.id)
       out.push(local)
       continue
     }
 
     if (origin === undefined) {
-      if (!sameEdgeContent(local, other)) conflicts.add(local.id)
+      if (!sameEdgeSemantic(local, other)) conflicts.add(local.id)
       out.push(local)
       continue
     }
 
-    const localChanged = !sameEdgeContent(origin, local)
-    const otherChanged = !sameEdgeContent(origin, other)
-    if (localChanged && otherChanged && !sameEdgeContent(local, other)) {
+    const localChanged = !sameEdgeSemantic(origin, local)
+    const otherChanged = !sameEdgeSemantic(origin, other)
+    if (localChanged && otherChanged && !sameEdgeSemantic(local, other)) {
       conflicts.add(local.id)
-      out.push(local)
+      out.push(withEdgeGeometry(local, origin, local, other))
       continue
     }
-    out.push(otherChanged && !localChanged ? other : local)
+    const winner = otherChanged && !localChanged ? other : local
+    out.push(withEdgeGeometry(winner, origin, local, other))
   }
 
   for (const other of theirs.edges) {
@@ -242,11 +244,41 @@ function mergeEdges(
       out.push(other)
       continue
     }
-    if (sameEdgeContent(origin, other)) continue
+    if (sameEdgeSemantic(origin, other)) continue
     conflicts.add(other.id)
   }
 
   return out
+}
+
+/** 合并时沿用边内容的语义比较，但排除纯视图态的几何。 */
+function sameEdgeSemantic(a: WorkflowEdge, b: WorkflowEdge): boolean {
+  const withoutGeometry = (edge: WorkflowEdge): WorkflowEdge => ({
+    ...edge,
+    data: edge.data === undefined ? undefined : { ...edge.data, geometry: undefined },
+  })
+  return sameEdgeContent(withoutGeometry(a), withoutGeometry(b))
+}
+
+/** 几何独立选择；本地改过时优先，否则采纳对方。 */
+function withEdgeGeometry(
+  winner: WorkflowEdge,
+  origin: WorkflowEdge,
+  local: WorkflowEdge,
+  other: WorkflowEdge,
+): WorkflowEdge {
+  const geometry = sameEdgeGeometry(origin.data?.geometry, local.data?.geometry)
+    ? other.data?.geometry
+    : local.data?.geometry
+  if (sameEdgeGeometry(winner.data?.geometry, geometry)) return winner
+  if (geometry !== undefined) return { ...winner, data: { ...winner.data, geometry } }
+  if (winner.data === undefined) return winner
+  const data = { ...winner.data }
+  delete data.geometry
+  if (Object.keys(data).length > 0) return { ...winner, data }
+  const result = { ...winner }
+  delete result.data
+  return result
 }
 
 function indexEdges(edges: readonly WorkflowEdge[]): Map<string, WorkflowEdge> {

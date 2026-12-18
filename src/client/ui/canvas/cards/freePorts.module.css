@@ -1,0 +1,51 @@
+/* 四边只占 8px，卡片正文继续用于拖动；不新增任何连接 Handle。 */
+.ports {
+  display: contents;
+}
+
+.port {
+  position: absolute;
+  z-index: 2;
+  cursor: crosshair;
+  touch-action: none;
+  border-radius: calc(4px * var(--wl-round, 1));
+}
+
+.port:hover {
+  background: color-mix(in srgb, var(--wl-accent) 22%, transparent);
+}
+
+.top,
+.bottom {
+  left: 8px;
+  right: 8px;
+  height: 8px;
+}
+
+.left,
+.right {
+  top: 8px;
+  bottom: 8px;
+  width: 8px;
+}
+
+.top {
+  top: -4px;
+}
+
+.bottom {
+  bottom: -4px;
+}
+
+.left {
+  left: -4px;
+}
+
+.right {
+  right: -4px;
+}
+
+/* 原有连接点优先接事件，保留其点击添加、反向拖线和总线行为。 */
+.ports ~ :global(.react-flow__handle) {
+  z-index: 3;
+}

@@ -14,6 +14,7 @@
  */
 
 import { pickAppearance } from '../../shared/appearance.ts'
+import { readEdgeGeometry, sameEdgeGeometry } from '../../shared/edgeGeometry.ts'
 import { edgeWhen } from '../../shared/graph.ts'
 import {
   canonicalHandoff,
@@ -47,6 +48,7 @@ import { newResourceNode, setStepOutputs, splitOutputs } from '../../shared/reso
 import { canonicalTrigger, cloneTriggerData, patchTriggerData } from '../../shared/trigger.ts'
 import {
   type EdgeData,
+  type EdgeGeometry,
   type Handoff,
   INPUT_TYPE,
   type InputData,
@@ -202,7 +204,9 @@ export type Edit =
   | { type: 'patchNode'; id: string; patch: Partial<NodeData>; merge?: string }
   /** 改资源节点：名字 / 描述 / 内容（值为 `undefined` 的键 = 清掉；`items` 整份替换）。 */
   | { type: 'patchResource'; id: string; patch: Partial<ResourceData>; merge?: string }
-  | { type: 'connect'; source: string; target: string; when?: string }
+  | { type: 'connect'; source: string; target: string; when?: string; geometry?: EdgeGeometry }
+  /** 完整替换手工走线；undefined = 自动走线。一次动作是一条撤销步。 */
+  | { type: 'setEdgeGeometry'; id: string; geometry: EdgeGeometry | undefined }
   | { type: 'removeEdge'; id: string }
   /** 改条件。`merge` 相同的连续改动并成一条撤销步（在自定义条件里连续打字）。 */
   | { type: 'setWhen'; id: string; when: string | undefined; merge?: string }
@@ -306,12 +310,18 @@ function newEdge(
   source: string,
   target: string,
   when: string | undefined,
-  extra: { handoff?: Handoff | false | undefined; update?: boolean | undefined } = {},
+  extra: {
+    handoff?: Handoff | false | undefined
+    update?: boolean | undefined
+    geometry?: EdgeGeometry | undefined
+  } = {},
 ): WorkflowEdge {
+  const geometry = readEdgeGeometry(extra.geometry)
   const data = {
     ...(when === undefined || when === '' ? {} : { when }),
     ...(extra.handoff === undefined ? {} : { handoff: extra.handoff }),
     ...(extra.update === true ? { update: true as const } : {}),
+    ...(geometry === undefined ? {} : { geometry }),
   }
   return {
     id: makeEdgeId(source, target, when),
@@ -651,11 +661,28 @@ function applyEdit(doc: WorkflowDocument, selection: Selection, edit: Edit): App
       // 写记忆一律是在原文件上更新。
       const edge = newEdge(source.id, target.id, plain ? undefined : edit.when, {
         update: toResource && (isMemory(target) || alreadyWritten(doc, edit.target, source.id)),
+        geometry: edit.geometry,
       })
       if (findEdge(doc, edge.id) !== undefined) return null
       return {
         doc: { ...doc, edges: [...doc.edges, edge] },
         selection: { kind: 'edge', id: edge.id },
+      }
+    }
+
+    case 'setEdgeGeometry': {
+      const edge = findEdge(doc, edit.id)
+      if (edge === undefined) return null
+      const geometry = readEdgeGeometry(edit.geometry)
+      if (sameEdgeGeometry(edge.data?.geometry, geometry)) return null
+      const { geometry: _old, ...rest } = edge.data ?? {}
+      const replaced = withEdgeData(edge, geometry === undefined ? rest : { ...rest, geometry })
+      return {
+        doc: {
+          ...doc,
+          edges: doc.edges.map((candidate) => (candidate === edge ? replaced : candidate)),
+        },
+        selection,
       }
     }
 
@@ -750,6 +777,7 @@ function isEdit(action: Action): action is Edit {
     case 'moveNodes':
     case 'patchNode':
     case 'connect':
+    case 'setEdgeGeometry':
     case 'removeEdge':
     case 'setWhen':
     case 'setHandoff':

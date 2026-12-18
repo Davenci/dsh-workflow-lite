@@ -44,7 +44,7 @@ const COSMETIC: Record<Exclude<ChangeObject, 'layout'>, readonly string[]> = {
   input: ['placeholder', 'hint'],
   // 触发卡片整张都不进计划。
   trigger: TRIGGER_FIELDS,
-  edge: ['label'],
+  edge: ['label', 'geometry'],
 }
 
 /** 这处改动会不会让计划变样（要不要告诉模型）。 */
@@ -117,6 +117,7 @@ function edgeFields(before: WorkflowEdge, after: WorkflowEdge): string[] {
     ...(same(canonicalHandoff(a.handoff), canonicalHandoff(b.handoff)) ? [] : ['handoff']),
     ...((a.update === true) === (b.update === true) ? [] : ['update']),
     ...(text(a.label) === text(b.label) ? [] : ['label']),
+    ...(same(a.geometry, b.geometry) ? [] : ['geometry']),
   ]
 }
 

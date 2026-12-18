@@ -53,11 +53,13 @@ import { buildTexts } from './flow/buildTexts.ts'
 import { useCardSizes } from './hooks/useCanvasGeometry.ts'
 import { useConnectionDrag } from './hooks/useConnectionDrag.ts'
 import { useCulledFlow } from './hooks/useCulling.ts'
+import { FreeConnectionContext, useFreeConnection } from './hooks/useFreeConnection.tsx'
 import { useNodeChanges } from './hooks/useNodeChanges.ts'
 import { useStepDrop } from './hooks/useStepDrop.ts'
 import { useViewportRestore } from './hooks/useViewportRestore.ts'
 import { MAX_ZOOM, MIN_ZOOM, useWheelZoom } from './hooks/useWheelZoom.ts'
 import { ConnectionLine, DragInfo } from './lines/ConnectionLine.tsx'
+import { EdgeGeometryCommit } from './lines/EdgeGeometryEditor.tsx'
 import { FileLine } from './lines/FileLine.tsx'
 import { StreaksMode } from './lines/FlowStreaks.tsx'
 import { LabelLayer } from './lines/LabelLayer.tsx'
@@ -191,6 +193,13 @@ export function Canvas(props: CanvasProps): React.JSX.Element {
   useEffect(() => () => setCanvasMoving(false), [])
   /** React Flow 量出来的卡片尺寸：带回给它，重建节点对象时就不用重新量；走线、看全图也按它算。 */
   const sizes = useCardSizes(props.loadKey)
+  const freeConnection = useFreeConnection({ doc: props.doc, flow, sizes, onEdit, onSelect })
+  const commitGeometry = useCallback(
+    (id: string, geometry: import('../../../shared/types.ts').EdgeGeometry | undefined) => {
+      onEdit({ type: 'setEdgeGeometry', id, geometry })
+    },
+    [onEdit, props.loadKey],
+  )
   const cache = useRef(new Map<string, CacheEntry>())
   const edgeCache = useRef({
     t,
@@ -407,7 +416,7 @@ export function Canvas(props: CanvasProps): React.JSX.Element {
     routes,
     selection,
     dragging,
-    dragFrom,
+    dragFrom: freeConnection.dragFrom ?? dragFrom,
   })
 
   // 删掉的步骤、资源、连线原地退场（同一份文档里少了的才放，换图不放）：按整份比，没挂上的不算删掉。
@@ -457,104 +466,114 @@ export function Canvas(props: CanvasProps): React.JSX.Element {
         onRequestAdd({ client, flow: { x: at.x - NODE_W / 2, y: at.y - NODE_H / 2 } })
       }}
     >
-      <LabelLayer.Provider value={labelLayer}>
-        <DisplayContext.Provider value={displayEnv}>
-          <DragInfo.Provider value={dragInfo}>
-            <StreaksMode.Provider value={streakMode}>
-              <ReactFlow<FlowNode, FlowEdge>
-                nodes={shown.nodes}
-                edges={shown.edges}
-                nodeTypes={NODE_TYPES}
-                edgeTypes={EDGE_TYPES}
-                minZoom={MIN_ZOOM}
-                maxZoom={MAX_ZOOM}
-                // 选中、删除、键盘都由我们自己的状态机管，关掉内置的那几套免得两边各说各话。
-                deleteKeyCode={null}
-                selectionKeyCode={null}
-                multiSelectionKeyCode={null}
-                disableKeyboardA11y
-                connectOnClick={false}
-                zoomOnDoubleClick={false}
-                zoomOnScroll={false}
-                elevateNodesOnSelect={false}
-                nodeDragThreshold={2}
-                connectionRadius={28}
-                connectionLineComponent={ConnectionLine}
-                proOptions={{ hideAttribution: true }}
-                onNodesChange={onNodesChange}
-                // 两头的连接点分工要对得上（见 model/connect.ts）：不连自己、资源不连资源、
-                // 步骤右边只连步骤、步骤底边只连资源、资源只连步骤。
-                isValidConnection={(connection) => linkAllowed(docRef.current, connection)}
-                onConnect={(connection) => {
-                  onEdit({ type: 'connect', source: connection.source, target: connection.target })
-                }}
-                onConnectEnd={(event, state) => {
-                  // 线拖到空白处松手：就地加一个步骤并连上；从步骤底边拖出来的是新建一个放着产出文件的资源。
-                  if (state.isValid === true || state.fromNode === null) return
-                  if (state.fromHandle?.type !== 'source') return
-                  const point = 'changedTouches' in event ? event.changedTouches[0] : event
-                  if (point === undefined) return
-                  const target = event.target
-                  if (
-                    !(target instanceof Element) ||
-                    !target.classList.contains('react-flow__pane')
-                  )
-                    return
-                  const client = { x: point.clientX, y: point.clientY }
-                  const at = flow.screenToFlowPosition(client)
-                  if (state.fromHandle.id === 'file' || state.fromHandle.id === 'fileUp') {
-                    onEdit({
-                      type: 'addResource',
-                      data: outputResource({
-                        path: freeFilePath(docRef.current, `${state.fromNode.id}.md`),
-                      }),
-                      // 松手处就是新资源卡左边的入口：线落在哪，卡就从哪接上。
-                      position: { x: at.x, y: at.y - RES_H / 2 },
-                      writer: state.fromNode.id,
-                      select: true,
-                    })
-                    return
-                  }
-                  onRequestAdd({
-                    client,
-                    flow: { x: at.x, y: at.y - NODE_H / 2 },
-                    from: state.fromNode.id,
-                  })
-                }}
-                onNodeClick={(_event, node) => onSelect({ kind: 'node', id: node.id })}
-                // 拖动的卡片松手时才选中：选中会打开右侧面板、给全图的线换一遍高亮，大图上是一次整页重算样式；
-                // 放在按下拖动的那一下，卡片头几帧跟不上鼠标。
-                onNodeDragStop={(_event, node) => onSelect({ kind: 'node', id: node.id })}
-                onEdgeMouseEnter={(_event, edge) => setHoverEdge(edge.id)}
-                onEdgeMouseLeave={() => setHoverEdge(null)}
-                onEdgeClick={(_event, edge) => {
-                  onSelect({ kind: 'edge', id: edge.id })
-                  // 连线是 SVG，点它之后焦点会掉到 body：收回画布，Delete / Esc 才有人接。
-                  focusCanvas()
-                }}
-                onPaneClick={() => {
-                  onSelect(null)
-                  focusCanvas()
-                }}
-                onMoveStart={() => setCanvasMoving(true)}
-                onMoveEnd={(event, viewport) => {
-                  setCanvasMoving(false)
-                  // 只记人动的视口；程序触发的移动（看全图、定位）事件参数是 null。
-                  // 视口只记在浏览器里：浏览不改图，不会变成「待保存」。
-                  if (event !== null && viewKey !== undefined) rememberViewport(viewKey, viewport)
-                }}
-              >
-                <Background
-                  variant={BackgroundVariant.Dots}
-                  gap={20}
-                  size={1.6}
-                  color="var(--wl-dot)"
-                />
-              </ReactFlow>
-            </StreaksMode.Provider>
-          </DragInfo.Provider>
-        </DisplayContext.Provider>
-      </LabelLayer.Provider>
+      <FreeConnectionContext.Provider value={freeConnection.context}>
+        <EdgeGeometryCommit.Provider value={commitGeometry}>
+          <LabelLayer.Provider value={labelLayer}>
+            <DisplayContext.Provider value={displayEnv}>
+              <DragInfo.Provider value={dragInfo}>
+                <StreaksMode.Provider value={streakMode}>
+                  <ReactFlow<FlowNode, FlowEdge>
+                    nodes={shown.nodes}
+                    edges={shown.edges}
+                    nodeTypes={NODE_TYPES}
+                    edgeTypes={EDGE_TYPES}
+                    minZoom={MIN_ZOOM}
+                    maxZoom={MAX_ZOOM}
+                    // 选中、删除、键盘都由我们自己的状态机管，关掉内置的那几套免得两边各说各话。
+                    deleteKeyCode={null}
+                    selectionKeyCode={null}
+                    multiSelectionKeyCode={null}
+                    disableKeyboardA11y
+                    connectOnClick={false}
+                    zoomOnDoubleClick={false}
+                    zoomOnScroll={false}
+                    elevateNodesOnSelect={false}
+                    nodeDragThreshold={2}
+                    connectionRadius={28}
+                    connectionLineComponent={ConnectionLine}
+                    proOptions={{ hideAttribution: true }}
+                    onNodesChange={onNodesChange}
+                    // 两头的连接点分工要对得上（见 model/connect.ts）：不连自己、资源不连资源、
+                    // 步骤右边只连步骤、步骤底边只连资源、资源只连步骤。
+                    isValidConnection={(connection) => linkAllowed(docRef.current, connection)}
+                    onConnect={(connection) => {
+                      onEdit({
+                        type: 'connect',
+                        source: connection.source,
+                        target: connection.target,
+                      })
+                    }}
+                    onConnectEnd={(event, state) => {
+                      // 线拖到空白处松手：就地加一个步骤并连上；从步骤底边拖出来的是新建一个放着产出文件的资源。
+                      if (state.isValid === true || state.fromNode === null) return
+                      if (state.fromHandle?.type !== 'source') return
+                      const point = 'changedTouches' in event ? event.changedTouches[0] : event
+                      if (point === undefined) return
+                      const target = event.target
+                      if (
+                        !(target instanceof Element) ||
+                        !target.classList.contains('react-flow__pane')
+                      )
+                        return
+                      const client = { x: point.clientX, y: point.clientY }
+                      const at = flow.screenToFlowPosition(client)
+                      if (state.fromHandle.id === 'file' || state.fromHandle.id === 'fileUp') {
+                        onEdit({
+                          type: 'addResource',
+                          data: outputResource({
+                            path: freeFilePath(docRef.current, `${state.fromNode.id}.md`),
+                          }),
+                          // 松手处就是新资源卡左边的入口：线落在哪，卡就从哪接上。
+                          position: { x: at.x, y: at.y - RES_H / 2 },
+                          writer: state.fromNode.id,
+                          select: true,
+                        })
+                        return
+                      }
+                      onRequestAdd({
+                        client,
+                        flow: { x: at.x, y: at.y - NODE_H / 2 },
+                        from: state.fromNode.id,
+                      })
+                    }}
+                    onNodeClick={(_event, node) => onSelect({ kind: 'node', id: node.id })}
+                    // 拖动的卡片松手时才选中：选中会打开右侧面板、给全图的线换一遍高亮，大图上是一次整页重算样式；
+                    // 放在按下拖动的那一下，卡片头几帧跟不上鼠标。
+                    onNodeDragStop={(_event, node) => onSelect({ kind: 'node', id: node.id })}
+                    onEdgeMouseEnter={(_event, edge) => setHoverEdge(edge.id)}
+                    onEdgeMouseLeave={() => setHoverEdge(null)}
+                    onEdgeClick={(_event, edge) => {
+                      onSelect({ kind: 'edge', id: edge.id })
+                      // 连线是 SVG，点它之后焦点会掉到 body：收回画布，Delete / Esc 才有人接。
+                      focusCanvas()
+                    }}
+                    onPaneClick={() => {
+                      onSelect(null)
+                      focusCanvas()
+                    }}
+                    onMoveStart={() => setCanvasMoving(true)}
+                    onMoveEnd={(event, viewport) => {
+                      setCanvasMoving(false)
+                      // 只记人动的视口；程序触发的移动（看全图、定位）事件参数是 null。
+                      // 视口只记在浏览器里：浏览不改图，不会变成「待保存」。
+                      if (event !== null && viewKey !== undefined)
+                        rememberViewport(viewKey, viewport)
+                    }}
+                  >
+                    {freeConnection.preview}
+                    <Background
+                      variant={BackgroundVariant.Dots}
+                      gap={20}
+                      size={1.6}
+                      color="var(--wl-dot)"
+                    />
+                  </ReactFlow>
+                </StreaksMode.Provider>
+              </DragInfo.Provider>
+            </DisplayContext.Provider>
+          </LabelLayer.Provider>
+        </EdgeGeometryCommit.Provider>
+      </FreeConnectionContext.Provider>
 
       {doc.nodes.length === 0 && (
         <div className={css.empty} data-testid="wl-empty">

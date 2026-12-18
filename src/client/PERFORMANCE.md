@@ -81,6 +81,12 @@ React Flow 自带的 `onlyRenderVisibleElements` 每次视口变化都按视口�
 - 新加「不管在不在视口都要在」的东西（比如某种浮层要贴着一张卡），加进 `useCulledFlow` 的钉住列表。
 - 任何「按 React Flow 里的节点算」的逻辑（`getNodes`、`getInternalNode`、`fitView`）在大图上只看得到挂着的那部分，要改成按文档 + 尺寸表算（见下一节）。
 
+## 手动连线
+
+连线几何保存到 `edge.data.geometry`，不改变流程条件或读写关系。卡片边缘拖线的预览用独立订阅与 RAF 更新，整张画布只在手势开始和结束时更新；曲线控制柄的预览只更新当前连线，松手一次提交文档和撤销历史。
+
+手动路线不参与自动分道与总线合并。`sameRouting` 包含几何字段，裁剪边界包含控制点凸包，看全图包含手动曲线外框。选中时才挂编辑器；一次拖拽中控制柄元素保持挂载，不在每帧插拔。旧文档没有几何字段时沿用自动走线。
+
 ## 画布几何
 
 `model/canvasGeometry.ts`（卡片矩形、整图外框）+ `ui/canvas/hooks/useCanvasGeometry.ts`。

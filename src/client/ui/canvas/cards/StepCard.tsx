@@ -18,6 +18,7 @@ import shared from '../canvas.module.css'
 import { useHandlesMeasured } from '../hooks/useHandlesMeasured.ts'
 import type { StepData, StepFlowNode } from '../types.ts'
 import { spotVar } from './BusHandles.tsx'
+import { FreePorts } from './FreePorts.tsx'
 import css from './stepCard.module.css'
 
 const ROLES = ['producer', 'updater', 'reader'] as const satisfies readonly ResourceRole[]
@@ -54,6 +55,7 @@ export const StepCard = memo(function StepCard(props: NodeProps<StepFlowNode>): 
       data-testid="wl-step"
       data-tip={data.note === '' ? undefined : data.note}
     >
+      <FreePorts id={id} />
       {data.run !== null && (
         <button
           type="button"

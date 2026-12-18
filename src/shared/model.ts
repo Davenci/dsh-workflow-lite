@@ -13,6 +13,7 @@
  */
 
 import { isStepColor, isStepIcon } from './appearance.ts'
+import { readEdgeGeometry, sameEdgeGeometry } from './edgeGeometry.ts'
 import { COORD_DECIMALS } from './limits.ts'
 import { isWorkflowId } from './naming.ts'
 import { normalizeRoot, WORKSPACE_ROOT } from './outputPaths.ts'
@@ -95,7 +96,7 @@ const VIEW_KEYS = [
   'gallery',
 ] as const
 /** edge 的 data 键序。 */
-const EDGE_DATA_KEYS = ['when', 'label', 'handoff', 'update'] as const
+const EDGE_DATA_KEYS = ['when', 'label', 'handoff', 'update', 'geometry'] as const
 
 /** 坐标归一化：`round(v * 100) / 100`（2 位小数）。 */
 export function normalizeCoord(value: number): number {
@@ -314,7 +315,8 @@ export function sameEdgeData(a: EdgeData | undefined, b: EdgeData | undefined): 
     a?.when === b?.when &&
     a?.label === b?.label &&
     a?.update === b?.update &&
-    sameHandoff(a?.handoff, b?.handoff)
+    sameHandoff(a?.handoff, b?.handoff) &&
+    sameEdgeGeometry(a?.geometry, b?.geometry)
   )
 }
 
@@ -326,6 +328,16 @@ export function sameEdgeContent(a: WorkflowEdge, b: WorkflowEdge): boolean {
 /** 深拷一份边的 `data`。 */
 function cloneEdgeData(data: EdgeData): EdgeData {
   const copy: EdgeData = { ...data }
+  if (data.geometry !== undefined) {
+    const { source, target, controls } = data.geometry
+    copy.geometry = {
+      ...(source === undefined ? {} : { source: { ...source } }),
+      ...(target === undefined ? {} : { target: { ...target } }),
+      ...(controls === undefined
+        ? {}
+        : { controls: { source: { ...controls.source }, target: { ...controls.target } } }),
+    }
+  }
   if (data.handoff !== undefined && data.handoff !== false) copy.handoff = { ...data.handoff }
   return copy
 }
@@ -339,6 +351,8 @@ function readEdgeData(raw: unknown): EdgeData | undefined {
   const handoff = readHandoff(raw.handoff)
   if (handoff !== undefined) data.handoff = handoff
   if (raw.update === true) data.update = true
+  const geometry = readEdgeGeometry(raw.geometry)
+  if (geometry !== undefined) data.geometry = geometry
   return Object.keys(data).length > 0 ? data : undefined
 }
 
@@ -935,7 +949,12 @@ function pickEdge(edge: WorkflowEdge): Record<string, unknown> {
   }
   const data: Record<string, unknown> = {}
   for (const key of EDGE_DATA_KEYS) {
-    const value = key === 'handoff' ? canonicalHandoff(edge.data?.handoff) : edge.data?.[key]
+    const value =
+      key === 'handoff'
+        ? canonicalHandoff(edge.data?.handoff)
+        : key === 'geometry'
+          ? readEdgeGeometry(edge.data?.geometry)
+          : edge.data?.[key]
     if (value !== undefined) data[key] = value
   }
   if (Object.keys(data).length > 0) out.data = data

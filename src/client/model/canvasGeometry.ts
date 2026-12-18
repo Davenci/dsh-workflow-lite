@@ -7,7 +7,9 @@
  * @module @xiaoso/dsh-workflow-lite/client/model/canvasGeometry
  */
 
-import type { Point, WorkflowNode } from '../../shared/types.ts'
+import { idKey } from '../../shared/model.ts'
+import type { Point, WorkflowDocument, WorkflowNode } from '../../shared/types.ts'
+import { anchorPoint, curveBounds, manualCurve } from './edgeGeometry.ts'
 import { cardSize } from './layout.ts'
 import type { Rect } from './route.ts'
 
@@ -41,6 +43,38 @@ export function boundsOf(nodes: readonly WorkflowNode[], sizes: SizeTable): Rect
     top = Math.min(top, box.y)
     right = Math.max(right, box.x + box.w)
     bottom = Math.max(bottom, box.y + box.h)
+  }
+  return { x: left, y: top, w: right - left, h: bottom - top }
+}
+
+/** 看全图还要包含手动曲线的控制点外框，不能只框住卡片。 */
+export function workflowBounds(doc: WorkflowDocument, sizes: SizeTable): Rect | null {
+  const bounds = boundsOf(doc.nodes, sizes)
+  if (bounds === null) return null
+  const nodes = new Map(doc.nodes.map((node) => [idKey(node.id), node]))
+  let left = bounds.x,
+    top = bounds.y,
+    right = bounds.x + bounds.w,
+    bottom = bounds.y + bounds.h
+  for (const edge of doc.edges) {
+    const geometry = edge.data?.geometry
+    const source = nodes.get(idKey(edge.source)),
+      target = nodes.get(idKey(edge.target))
+    if (geometry === undefined || source === undefined || target === undefined) continue
+    const from = anchorPoint(
+      cardRect(source, sizes),
+      geometry.source ?? { side: 'right', offset: 0.5 },
+    )
+    const to = anchorPoint(
+      cardRect(target, sizes),
+      geometry.target ?? { side: 'left', offset: 0.5 },
+    )
+    const curve = manualCurve(from, to, geometry)
+    const rect = curveBounds(from, to, curve)
+    left = Math.min(left, rect.x)
+    top = Math.min(top, rect.y)
+    right = Math.max(right, rect.x + rect.w)
+    bottom = Math.max(bottom, rect.y + rect.h)
   }
   return { x: left, y: top, w: right - left, h: bottom - top }
 }

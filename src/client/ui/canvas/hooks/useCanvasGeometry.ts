@@ -11,7 +11,7 @@
 import { getViewportForBounds, useReactFlow, useStoreApi } from '@xyflow/react'
 import { useCallback, useMemo } from 'react'
 import type { WorkflowDocument } from '../../../../shared/types.ts'
-import { boundsOf, type Size, type SizeTable } from '../../../model/canvasGeometry.ts'
+import { type Size, type SizeTable, workflowBounds } from '../../../model/canvasGeometry.ts'
 
 /** 一块画布的卡片尺寸表，和它是给哪份文档量的。 */
 interface Table {
@@ -89,7 +89,7 @@ export function useCanvasGeometry(): CanvasGeometry {
   const fitDoc = useCallback(
     (doc: WorkflowDocument, options: FitOptions): void => {
       const { width, height, minZoom, maxZoom } = store.getState()
-      const bounds = boundsOf(doc.nodes, sizes)
+      const bounds = workflowBounds(doc, sizes)
       if (bounds === null || width === 0 || height === 0) return
       const { top, right, bottom, left } = options.padding
       const viewport = getViewportForBounds(

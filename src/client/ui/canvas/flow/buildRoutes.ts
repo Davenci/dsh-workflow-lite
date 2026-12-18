@@ -10,8 +10,9 @@ import { edgeKind, nodeIndex } from '../../../../shared/resources.ts'
 import type { Point, WorkflowDocument, WorkflowNode } from '../../../../shared/types.ts'
 import { findBuses } from '../../../model/bus.ts'
 import { cardRect, type SizeTable } from '../../../model/canvasGeometry.ts'
+import { anchorPoint, manualCurve } from '../../../model/edgeGeometry.ts'
 import { type Chip, nudge, placeChips, type Track } from '../../../model/nudge.ts'
-import { type Rect, stackChips } from '../../../model/route.ts'
+import { FILE_SPOTS, type Rect, STEP_SPOTS, stackChips } from '../../../model/route.ts'
 import { type Corridor, type EdgeRoute, routeEdge } from '../lines/route.ts'
 import type { LaneShift } from '../types.ts'
 
@@ -41,6 +42,13 @@ export function buildRoutes({ doc, dragging, sized, sizes, routeBase }: RoutesIn
   const index = nodeIndex(doc)
   const rectFor = (node: WorkflowNode): Rect => cardRect(node, sizes, dragging[node.id])
   const handles = new Map<string, { source: string; target: string }>()
+  const anchors = new Map<
+    string,
+    {
+      source: import('../../../../shared/types.ts').EdgeAnchor
+      target: import('../../../../shared/types.ts').EdgeAnchor
+    }
+  >()
   const used = new Map<string, string[]>()
   const lanes = new Map<string, number>()
   /** 改走绕行直角折线的读写线：折点（含两头）。 */
@@ -66,6 +74,33 @@ export function buildRoutes({ doc, dragging, sized, sizes, routeBase }: RoutesIn
   const moved = [...movedIds].flatMap((id) => rects.get(id) ?? [])
   const picked = new Map<string, EdgeRoute | null>()
   for (const edge of doc.edges) {
+    if (edge.data?.geometry !== undefined) {
+      const source = rects.get(idKey(edge.source))
+      const target = rects.get(idKey(edge.target))
+      if (source !== undefined && target !== undefined) {
+        const geometry = edge.data.geometry
+        const automatic = routeEdge(edge, edgeKind(index, edge), rects, boxes, buses)
+        if (automatic?.handles !== undefined) handles.set(edge.id, automatic.handles)
+        const anchor = (handle: string | undefined, side: 'right' | 'left') => {
+          const spot =
+            STEP_SPOTS[handle as keyof typeof STEP_SPOTS] ??
+            FILE_SPOTS[handle as keyof typeof FILE_SPOTS]
+          return spot === undefined ? { side, offset: 0.5 } : { side: spot.side, offset: spot.at }
+        }
+        const sourceAnchor = geometry.source ?? anchor(automatic?.handles?.source, 'right')
+        const targetAnchor = geometry.target ?? anchor(automatic?.handles?.target, 'left')
+        anchors.set(edge.id, { source: sourceAnchor, target: targetAnchor })
+        const from = anchorPoint(source, sourceAnchor)
+        const to = anchorPoint(target, targetAnchor)
+        const curve = manualCurve(from, to, geometry, sourceAnchor.side, targetAnchor.side)
+        bends.set(
+          edge.id,
+          [from, curve.sourceControl, curve.targetControl, to].map(({ x, y }) => [x, y]),
+        )
+      }
+      picked.set(edge.id, null)
+      continue
+    }
     const cached = reuse?.get(edge.id)
     const route =
       cached !== undefined &&
@@ -145,7 +180,7 @@ export function buildRoutes({ doc, dragging, sized, sizes, routeBase }: RoutesIn
       chipShifts.set(line.id, offsets[at] as number)
     })
   }
-  return { handles, used, lanes, bends, shifts, labels, chipShifts }
+  return { handles, used, lanes, bends, shifts, labels, chipShifts, rects, anchors }
 }
 
 export type CanvasRoutes = ReturnType<typeof buildRoutes>

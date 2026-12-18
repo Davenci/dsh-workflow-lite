@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { mergeDocuments } from '../../../src/host/store/merge.ts'
 import {
   type EdgeData,
+  type EdgeGeometry,
   NODE_TYPE,
   type NodeData,
   type Point,
@@ -207,6 +208,195 @@ describe('mergeDocuments —— 视图态与坐标永不冲突', () => {
     expect(result.conflictIds).toEqual([])
     expect(promptOf(result.document, 'a')).toBe('A2')
     expect(findNode(result.document, 'a')?.position).toEqual({ x: 8, y: 9 })
+  })
+})
+
+describe('mergeDocuments —— 边几何独立于语义合并', () => {
+  const plain = edge('a->b', 'a', 'b')
+  const originalGeometry: EdgeGeometry = { source: { side: 'right', offset: 0.5 } }
+  const localGeometry: EdgeGeometry = {
+    source: { side: 'bottom', offset: 0.25 },
+    controls: { source: { x: 30, y: 40 }, target: { x: -30, y: -40 } },
+  }
+  const otherGeometry: EdgeGeometry = { target: { side: 'top', offset: 0.75 } }
+  const withEdge = (item: WorkflowEdge): WorkflowDocument => doc([], [item])
+  const withGeometry = (geometry: EdgeGeometry): WorkflowEdge => ({ ...plain, data: { geometry } })
+
+  it.each([
+    ['条件', { data: { when: 'pass' } }],
+    ['标签', { data: { label: '说明' } }],
+    ['交接', { data: { handoff: { note: '交给下一步' } } }],
+    ['写入方式', { data: { update: true } }],
+    ['端点', { source: 'c', target: 'd' }],
+  ] satisfies [string, Partial<WorkflowEdge>][])(
+    '%s 与几何各改一边：两个方向都保留两份改动',
+    (_name, change: Partial<WorkflowEdge>) => {
+      const base = withEdge(plain)
+      const semantic = withEdge({ ...plain, ...change })
+      const geometric = withEdge(withGeometry(otherGeometry))
+      const expected = { ...plain, ...change, data: { ...change.data, geometry: otherGeometry } }
+      const snapshots = structuredClone([base, semantic, geometric])
+
+      for (const [mine, theirs] of [
+        [semantic, geometric],
+        [geometric, semantic],
+      ]) {
+        const result = mergeDocuments(base, mine, theirs)
+        expect(result.conflictIds).toEqual([])
+        expect(result.document.edges).toEqual([expected])
+      }
+      expect([base, semantic, geometric]).toStrictEqual(snapshots)
+    },
+  )
+
+  it.each([
+    ['新增', plain, withGeometry(localGeometry)],
+    ['修改', withGeometry(originalGeometry), withGeometry(localGeometry)],
+    ['清除', withGeometry(originalGeometry), plain],
+  ])('只有一方%s几何：两个方向都采纳该方', (_name, origin, changed) => {
+    const base = withEdge(origin)
+    for (const [mine, theirs] of [
+      [withEdge(changed), base],
+      [base, withEdge(changed)],
+    ]) {
+      const result = mergeDocuments(base, mine, theirs)
+      expect(result.conflictIds).toEqual([])
+      expect(result.document.edges).toStrictEqual([changed])
+    }
+  })
+
+  it('两边几何不同：本地优先，不报冲突', () => {
+    const result = mergeDocuments(
+      withEdge(withGeometry(originalGeometry)),
+      withEdge(withGeometry(localGeometry)),
+      withEdge(withGeometry(otherGeometry)),
+    )
+    expect(result.conflictIds).toEqual([])
+    expect(result.document.edges).toEqual([withGeometry(localGeometry)])
+  })
+
+  it('本地清除几何、对方修改几何：保留本地清除且清掉空 data', () => {
+    const result = mergeDocuments(
+      withEdge(withGeometry(originalGeometry)),
+      withEdge(plain),
+      withEdge(withGeometry(otherGeometry)),
+    )
+    expect(result.conflictIds).toEqual([])
+    expect(result.document.edges).toStrictEqual([plain])
+  })
+
+  it('几何清除与语义修改分别保留，false 与其他 data 字段不被清理', () => {
+    const semantic: EdgeData = { when: 'pass', label: '说明', handoff: false, update: true }
+    const base = withEdge(withGeometry(originalGeometry))
+    const edited = withEdge({ ...plain, data: { ...semantic, geometry: originalGeometry } })
+    for (const [mine, theirs] of [
+      [withEdge(plain), edited],
+      [edited, withEdge(plain)],
+    ]) {
+      const result = mergeDocuments(base, mine, theirs)
+      expect(result.conflictIds).toEqual([])
+      expect(result.document.edges).toStrictEqual([{ ...plain, data: semantic }])
+    }
+  })
+
+  it('语义清除与几何修改分别保留，data 原先缺省时仍能加入几何', () => {
+    const base = withEdge({ ...plain, data: { handoff: false, geometry: originalGeometry } })
+    const cleared = withEdge(withGeometry(originalGeometry))
+    const geometric = withEdge({ ...plain, data: { handoff: false, geometry: otherGeometry } })
+    for (const [mine, theirs] of [
+      [cleared, geometric],
+      [geometric, cleared],
+    ]) {
+      const result = mergeDocuments(base, mine, theirs)
+      expect(result.conflictIds).toEqual([])
+      expect(result.document.edges).toStrictEqual([withGeometry(otherGeometry)])
+    }
+  })
+
+  it('一方清除全部语义、另一方清除几何：清掉最终为空的 data 整键', () => {
+    const base = withEdge({ ...plain, data: { when: 'pass', geometry: originalGeometry } })
+    const semantic = withEdge(withGeometry(originalGeometry))
+    const geometric = withEdge({ ...plain, data: { when: 'pass' } })
+    for (const [mine, theirs] of [
+      [semantic, geometric],
+      [geometric, semantic],
+    ]) {
+      const result = mergeDocuments(base, mine, theirs)
+      expect(result.conflictIds).toEqual([])
+      expect(result.document.edges).toStrictEqual([plain])
+    }
+  })
+
+  it('语义胜出方的 data 缺省：仍能采纳另一方新增的几何', () => {
+    const base = withEdge({ ...plain, data: { when: 'pass' } })
+    const semantic = withEdge(plain)
+    const geometric = withEdge({ ...plain, data: { when: 'pass', geometry: otherGeometry } })
+    for (const [mine, theirs] of [
+      [semantic, geometric],
+      [geometric, semantic],
+    ]) {
+      const result = mergeDocuments(base, mine, theirs)
+      expect(result.conflictIds).toEqual([])
+      expect(result.document.edges).toStrictEqual([withGeometry(otherGeometry)])
+    }
+  })
+
+  it('未改几何时保留原来的空 data 和显式 undefined 字段', () => {
+    for (const data of [{}, { geometry: undefined }, { handoff: undefined }]) {
+      const base = withEdge({ ...plain, data })
+      const result = mergeDocuments(base, base, withEdge(plain))
+      expect(result.conflictIds).toEqual([])
+      expect(result.document.edges).toStrictEqual(base.edges)
+    }
+  })
+
+  it('双方语义冲突仍报冲突，几何采用唯一修改方', () => {
+    const result = mergeDocuments(
+      withEdge(withGeometry(originalGeometry)),
+      withEdge({ ...plain, data: { when: 'mine', geometry: originalGeometry } }),
+      withEdge({ ...plain, data: { when: 'theirs', geometry: otherGeometry } }),
+    )
+    expect(result.conflictIds).toEqual(['a->b'])
+    expect(result.document.edges).toEqual([
+      { ...plain, data: { when: 'mine', geometry: otherGeometry } },
+    ])
+  })
+
+  it.each([
+    ['新增', plain, withGeometry(localGeometry)],
+    ['修改', withGeometry(originalGeometry), withGeometry(localGeometry)],
+    ['清除', withGeometry(originalGeometry), plain],
+  ])('只%s几何与另一方删除：两个方向都采纳删除且不冲突', (_name, origin, changed) => {
+    const base = withEdge(origin)
+    for (const [mine, theirs] of [
+      [withEdge(changed), doc([])],
+      [doc([]), withEdge(changed)],
+    ]) {
+      const result = mergeDocuments(base, mine, theirs)
+      expect(result.conflictIds).toEqual([])
+      expect(result.document.edges).toEqual([])
+    }
+  })
+
+  it('语义修改与另一方删除仍冲突，保持本地优先', () => {
+    const base = withEdge(withGeometry(originalGeometry))
+    const edited = withEdge({ ...plain, data: { handoff: false, geometry: otherGeometry } })
+    const localEdited = mergeDocuments(base, edited, doc([]))
+    expect(localEdited.conflictIds).toEqual(['a->b'])
+    expect(localEdited.document.edges).toEqual(edited.edges)
+    const localDeleted = mergeDocuments(base, doc([]), edited)
+    expect(localDeleted.conflictIds).toEqual(['a->b'])
+    expect(localDeleted.document.edges).toEqual([])
+  })
+
+  it('双方新增同一条边，仅几何不同：本地优先且不冲突', () => {
+    const result = mergeDocuments(
+      doc([]),
+      withEdge(withGeometry(localGeometry)),
+      withEdge(withGeometry(otherGeometry)),
+    )
+    expect(result.conflictIds).toEqual([])
+    expect(result.document.edges).toEqual([withGeometry(localGeometry)])
   })
 })
 

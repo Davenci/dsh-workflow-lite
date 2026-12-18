@@ -12,6 +12,7 @@ import { Icon } from '../../kit/Icon.tsx'
 import { WHEN_COLOR } from '../../kit/lineColors.ts'
 import shared from '../canvas.module.css'
 import type { LinkEdge } from '../types.ts'
+import { EdgeGeometryEditor, useEdgeGeometry } from './EdgeGeometryEditor.tsx'
 import { FlowStreaks } from './FlowStreaks.tsx'
 import { HandoffMark } from './HandoffMark.tsx'
 import { OnLabels } from './LabelLayer.tsx'
@@ -27,20 +28,40 @@ export const LinkLine = memo(function LinkLine(props: EdgeProps<LinkEdge>): Reac
   const backwards = targetX < sourceX + 8
   const lane = data?.lane ?? null
   const shift = data?.shift ?? null
-  const [path, pathLabelX, pathLabelY] = backwards
+  const automatic = backwards
     ? detour(sourceX, sourceY, targetX, targetY, lane ?? laneStart(sourceY, targetY), shift)
     : lane === null
       ? flowPath(sourceX, sourceY, targetX, targetY)
       : bypass(sourceX, sourceY, targetX, targetY, lane, shift)
+  const model = useEdgeGeometry(
+    id,
+    data?.editing,
+    { x: sourceX, y: sourceY },
+    { x: targetX, y: targetY },
+    { x: automatic[1], y: automatic[2] },
+  )
+  const [path, pathLabelX, pathLabelY] = model.manual
+    ? [model.curve.path, model.curve.label.x, model.curve.label.y]
+    : automatic
   // 直连的线：同一对卡片之间的几条画成同一条，牌子在正中叠开。
-  const labelY = pathLabelY + (!backwards && lane === null ? (data?.chipShift ?? 0) : 0)
-  const labelX = data?.labelX ?? pathLabelX
+  const labelY =
+    pathLabelY + (!model.manual && !backwards && lane === null ? (data?.chipShift ?? 0) : 0)
+  const labelX = model.manual ? pathLabelX : (data?.labelX ?? pathLabelX)
   const text = data?.text ?? ''
   const showWhen = text !== '' || data?.back === true
   const handoff = data?.handoff ?? null
   const color = data?.color ?? WHEN_COLOR.always
   return (
     <>
+      {props.selected === true && (
+        <EdgeGeometryEditor
+          id={id}
+          editing={data?.editing}
+          selected={props.selected === true}
+          model={model}
+          label={{ x: labelX, y: labelY }}
+        />
+      )}
       <path
         d={path}
         className={shared.halo}

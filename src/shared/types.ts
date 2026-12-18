@@ -546,7 +546,22 @@ export interface WorkflowEdge {
   data?: EdgeData
 }
 
+/** 卡片边上的相对连接位置，offset 从左到右或从上到下。 */
+export interface EdgeAnchor {
+  side: 'left' | 'right' | 'top' | 'bottom'
+  offset: number
+}
+
+/** 手工走线；控制点坐标是相对各自端点的位移，不参与执行语义。 */
+export interface EdgeGeometry {
+  source?: EdgeAnchor
+  target?: EdgeAnchor
+  controls?: { source: Point; target: Point }
+}
+
 export interface EdgeData {
+  /** 省略时自动走线。 */
+  geometry?: EdgeGeometry
   /** 条件出边的判据；**缺省 = 无条件边**（可以有多条 ⇒ 并行扇出）。空串 = 保存级。 */
   when?: string
   /** 作者手写的语义短标签，不参与任何判定。 */

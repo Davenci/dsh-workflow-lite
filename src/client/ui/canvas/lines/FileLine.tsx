@@ -11,6 +11,7 @@ import { ACCESS_COLOR, type Access } from '../../kit/lineColors.ts'
 import { SwapIcon, SwapText, useLast } from '../../motion/swapText.tsx'
 import shared from '../canvas.module.css'
 import type { FileEdge } from '../types.ts'
+import { EdgeGeometryEditor, useEdgeGeometry } from './EdgeGeometryEditor.tsx'
 import { FlowStreaks } from './FlowStreaks.tsx'
 import css from './fileLine.module.css'
 import { OnLabels } from './LabelLayer.tsx'
@@ -33,7 +34,7 @@ export const FileLine = memo(function FileLine(props: EdgeProps<FileEdge>): Reac
   const { id, data, markerEnd, markerStart } = props
   // 写线走直角（资源挂在步骤下面，几条写线共用一根树干再分叉）；读线是贝塞尔曲线。
   const points = data?.points ?? null
-  const [path, labelX, labelY] =
+  const automatic =
     points !== null
       ? routedPath(points, props.sourceX, props.sourceY, props.targetX, props.targetY)
       : data?.kind === 'write'
@@ -46,12 +47,31 @@ export const FileLine = memo(function FileLine(props: EdgeProps<FileEdge>): Reac
             data.cardH,
           )
         : getBezierPath(props)
+  const model = useEdgeGeometry(
+    id,
+    data?.editing,
+    { x: props.sourceX, y: props.sourceY },
+    { x: props.targetX, y: props.targetY },
+    { x: automatic[1], y: automatic[2] },
+  )
+  const [path, labelX, labelY] = model.manual
+    ? [model.curve.path, model.curve.label.x, model.curve.label.y]
+    : automatic
   const active = data?.active === true
   const color = data?.color ?? ACCESS_COLOR.produce
   // 换了写法（产出 ↔ 更新）线色跟着变：旧颜色的一份叠在上面淡出，不是颜色瞬切。
   const faded = useLast(color, LINE_FADE_MS)
   return (
     <>
+      {props.selected === true && (
+        <EdgeGeometryEditor
+          id={id}
+          editing={data?.editing}
+          selected={props.selected === true}
+          model={model}
+          label={{ x: labelX, y: labelY }}
+        />
+      )}
       {/* 光晕常驻、平时透明：活起来时淡入，不活了淡出，不会一闪而现。 */}
       <path d={path} className={shared.halo} data-active={active} style={{ stroke: color }} />
       <BaseEdge

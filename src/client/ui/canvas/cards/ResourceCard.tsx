@@ -17,6 +17,7 @@ import type { ResourceFlowNode } from '../types.ts'
 import { BusHandles } from './BusHandles.tsx'
 import { tintStyle } from './cardParts.ts'
 import { DisplayCard } from './DisplayCard.tsx'
+import { FreePorts } from './FreePorts.tsx'
 import css from './resourceCard.module.css'
 
 /**
@@ -93,6 +94,7 @@ export const ResourceCard = memo(function ResourceCard(
       onPointerEnter={() => data.onFocusFile(id)}
       onPointerLeave={() => data.onFocusFile(null)}
     >
+      <FreePorts id={id} />
       {/* 和步骤卡一样左进右出：左边接写入（写线从步骤的写点落下来、横着进来），右边拖出去是读取。 */}
       <Handle
         id="in"

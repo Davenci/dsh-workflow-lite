@@ -39,6 +39,7 @@ import type { CardDisplay, ResourceFlowNode } from '../types.ts'
 import { BusHandles } from './BusHandles.tsx'
 import { tintStyle } from './cardParts.ts'
 import own from './displayCard.module.css'
+import { FreePorts } from './FreePorts.tsx'
 
 /**
  * 展示卡：资源卡开了画布展示。上面一行和资源卡一样（类型签、名字、在不在），下面是展示区（见 ResourceDisplay）。
@@ -233,6 +234,7 @@ export function DisplayCard(
         if (!settingsOpen) data.onFocusFile(null)
       }}
     >
+      <FreePorts id={id} />
       <span className={dcss.head} data-tip={data.note === '' ? undefined : data.note}>
         <span
           className={dcss.tab}

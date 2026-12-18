@@ -12,6 +12,7 @@ import shared from '../canvas.module.css'
 import { useHandlesMeasured } from '../hooks/useHandlesMeasured.ts'
 import type { InputFlowNode } from '../types.ts'
 import { BusHandles } from './BusHandles.tsx'
+import { FreePorts } from './FreePorts.tsx'
 import css from './inputCard.module.css'
 
 /** 输入卡左侧签上的图标：按交互方式。 */
@@ -41,6 +42,7 @@ export const InputCard = memo(function InputCard(
       data-testid="wl-input"
       data-tip={data.note === '' ? undefined : data.note}
     >
+      <FreePorts id={id} />
       <span className={css.inputTab} aria-hidden="true">
         <Icon name={INPUT_ICON[data.kind]} size={14} />
       </span>

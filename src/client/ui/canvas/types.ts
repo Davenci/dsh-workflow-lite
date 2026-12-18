@@ -12,6 +12,8 @@ import type { Appearance, StepColor } from '../../../shared/appearance.ts'
 import type { ResourceRole } from '../../../shared/resources.ts'
 import type { NodeStatus } from '../../../shared/runState.ts'
 import type {
+  EdgeAnchor,
+  EdgeGeometry,
   InputKind,
   ResourceItem,
   ResourceKind,
@@ -21,6 +23,7 @@ import type {
 import type { T } from '../../i18n.ts'
 import type { Display } from '../../model/display.ts'
 import type { FocusFile } from '../../model/editor.ts'
+import type { Rect } from '../../model/route.ts'
 import type { TriggerGlance } from '../../model/triggerGlance.ts'
 import type { SourceFace } from '../../model/triggerText.ts'
 import type { WhenKind } from '../../model/whenKind.ts'
@@ -136,7 +139,17 @@ export interface CardDisplay {
   zoomText: string
 }
 
+export interface EdgeEditing {
+  geometry?: EdgeGeometry
+  sourceRect: Rect
+  targetRect: Rect
+  sourceAnchor: EdgeAnchor
+  targetAnchor: EdgeAnchor
+  t: T
+}
+
 export interface LinkData extends Record<string, unknown> {
+  editing?: EdgeEditing
   /** 条件的种类：决定线色（见 lines.ts）。 */
   when: WhenKind
   back: boolean
@@ -176,6 +189,7 @@ export interface LaneShift {
 }
 
 export interface FileLinkData extends Record<string, unknown> {
+  editing?: EdgeEditing
   kind: 'write' | 'read'
   /** 资源卡的高度（写线绕行时要避开它）。 */
   cardH: number

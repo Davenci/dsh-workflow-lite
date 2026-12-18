@@ -8,10 +8,11 @@ import { MarkerType } from '@xyflow/react'
 import { edgeWhen, type GraphAnalysis } from '../../../../shared/graph.ts'
 import { idKey, isInput, isResource } from '../../../../shared/model.ts'
 import { edgeKind, nodeIndex, resolveHandoff, resourceTitle } from '../../../../shared/resources.ts'
-import type { WorkflowDocument } from '../../../../shared/types.ts'
+import type { EdgeAnchor, WorkflowDocument } from '../../../../shared/types.ts'
 import type { T } from '../../../i18n.ts'
 import type { Selection } from '../../../model/editor.ts'
 import { cardSize, RES_H } from '../../../model/layout.ts'
+import { FILE_SPOTS, STEP_SPOTS } from '../../../model/route.ts'
 import { samePlain } from '../../../model/samePlain.ts'
 import { whenKind } from '../../../model/whenKind.ts'
 import { cx } from '../../kit/cx.ts'
@@ -100,6 +101,34 @@ export function buildEdges({
   const list = doc.edges.map((edge): FlowEdge => {
     const selected = edge.id === selectedId
     const kind = edgeKind(index, edge)
+    const sourceRect = routes.rects.get(idKey(edge.source))
+    const targetRect = routes.rects.get(idKey(edge.target))
+    const toAnchor = (handle: string | undefined, fallback: EdgeAnchor): EdgeAnchor => {
+      const spot =
+        STEP_SPOTS[handle as keyof typeof STEP_SPOTS] ??
+        FILE_SPOTS[handle as keyof typeof FILE_SPOTS]
+      return spot === undefined ? fallback : { side: spot.side, offset: spot.at }
+    }
+    const editing =
+      sourceRect === undefined || targetRect === undefined
+        ? undefined
+        : {
+            sourceRect,
+            targetRect,
+            sourceAnchor:
+              edge.data?.geometry?.source ??
+              routes.anchors.get(edge.id)?.source ??
+              toAnchor(routes.handles.get(edge.id)?.source, {
+                side: 'right' as const,
+                offset: 0.5,
+              }),
+            targetAnchor:
+              edge.data?.geometry?.target ??
+              routes.anchors.get(edge.id)?.target ??
+              toAnchor(routes.handles.get(edge.id)?.target, { side: 'left' as const, offset: 0.5 }),
+            geometry: edge.data?.geometry,
+            t,
+          }
     const touches =
       spotlight !== null && (idKey(edge.source) === spotlight || idKey(edge.target) === spotlight)
     // 实例视图：走过的线照常、没走过的淡下去；通往正在执行的步骤的线上跑光带。
@@ -139,6 +168,7 @@ export function buildEdges({
         // 更新 = 读了再写回去：两头都有箭头。
         ...(access === 'update' ? { markerStart: { ...arrow, orient: 'auto-start-reverse' } } : {}),
         data: {
+          editing,
           kind: kind === 'write' ? 'write' : 'read',
           cardH: (() => {
             const card = index.get(idKey(kind === 'write' ? edge.target : edge.source))
@@ -177,6 +207,7 @@ export function buildEdges({
       // 箭头颜色传 CSS 变量：React Flow 把它写进箭头的内联样式，跟着主题与语气走。
       markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16, color },
       data: {
+        editing,
         when: mode,
         back,
         text: when === 'pass' ? texts.pass : when === 'fail' ? texts.fail : (when ?? ''),
